@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contour Integration in Lean — Greg Meyer</title>
+  <meta name="description" content="A machine-checked proof of a hypergeometric generating function by contour integration: finding the contour, the poles and the residue, with every step explained.">
+  <link rel="canonical" href="https://gmmeyer.com/lean-contour.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Greg Meyer">
+  <meta property="og:title" content="Contour Integration in Lean">
+  <meta property="og:description" content="A machine-checked proof of a hypergeometric generating function by contour integration: finding the contour, the poles and the residue, with every step explained.">
+  <meta property="og:url" content="https://gmmeyer.com/lean-contour.html">
+  <meta property="og:image" content="https://gmmeyer.com/img/og/lean-contour.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@GMMeyer">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" title="Greg Meyer" href="https://gmmeyer.com/feed.xml">
+  <link rel="stylesheet" href="style.css?v=8">
+  <style>
+    :root { --pole: #c0362c; }
+    .eq { margin: 0 0 1rem; overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+    .actions a { margin-right: 1.25rem; white-space: nowrap; }
+    .post pre.lean { font-size: 0.85rem; line-height: 1.55; }
+    .post pre.lean code { font-size: 1em; }
+    /* Lean lines run to 100 columns; let the code be wider than the text when there is room. */
+    @media (min-width: 960px) { .post pre.lean { margin-left: -7.75rem; margin-right: -7.75rem; } }
+    .lean .t0{color:#D73A49}
+    .lean .t1{color:#6F42C1}
+    .lean .t2{color:#005CC5}
+    .lean .t3{color:#6A737D}
+    @media (prefers-color-scheme: dark) {
+      :root { --pole: #ff8a7a; }
+      .lean .t0{color:#F97583}
+      .lean .t1{color:#B392F0}
+      .lean .t2{color:#79B8FF}
+      .lean .t3{color:#6A737D}
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <p class="site-name">Greg Meyer</p>
+  <p class="tagline">Lean</p>
+  <nav class="contact">
+    <a href="./">Home</a>
+    <a href="experience.html">Experience</a>
+    <a href="projects.html">Projects</a>
+    <a href="blog.html">Blog</a>
+  </nav>
+</header>
+
+<article class="post">
+  <header class="post-head">
+    <h1>Contour Integration in Lean</h1>
+    <p class="dek">Finding the contour, the poles and the residue, with every step checked by a computer</p>
+  </header>
+
+  <p>Can a proof assistant handle the kind of argument where you pick a contour in the complex plane, find the poles and take a residue? Yes. This page walks through a complete example in <a href="https://lean-lang.org">Lean 4</a>, using its math library <a href="https://github.com/leanprover-community/mathlib4">Mathlib</a>. Every step is checked by the computer, including the existence of the contour.</p>
+
+  <p class="actions"><a href="https://live.lean-lang.org/#url=https%3A%2F%2Fgmmeyer.com%2Flean%2FContourGeneratingFunction.lean" target="_blank" rel="noopener">Check it in your browser</a> <a href="lean/ContourGeneratingFunction.lean" download>Download the Lean file</a> <a href="#code">Jump to the full code</a></p>
+
+  <h2>What it proves</h2>
+  <p>A generating function packs a whole sequence into one function, as the coefficients of a power series. The main example here is a sequence of hypergeometric functions, better known as the Legendre polynomials:</p>
+  <div class="eq"><math display="block" class="tml-display" style="display:block math;"><mrow><mrow><munderover><mo movablelimits="false">∑</mo><mrow><mi>n</mi><mo>=</mo><mn>0</mn></mrow><mi>∞</mi></munderover></mrow><msub><mrow></mrow><mn>2</mn></msub><msub><mi>F</mi><mn>1</mn></msub><mrow style="margin-left:-0.1667em;"></mrow><mrow><mo fence="true" form="prefix" stretchy="true">(</mo><mo form="prefix" stretchy="false">−</mo><mi>n</mi><mo separator="true">,</mo><mspace width="0.1667em"></mspace><mi>n</mi><mo>+</mo><mn>1</mn><mo separator="true">;</mo><mspace width="0.1667em"></mspace><mn>1</mn><mo separator="true">;</mo><mspace width="0.1667em"></mspace><mstyle displaystyle="false" scriptlevel="0"><mfrac><mrow><mn>1</mn><mo>−</mo><mi>x</mi></mrow><mn>2</mn></mfrac></mstyle><mo fence="true" form="postfix" stretchy="true">)</mo></mrow><msup><mi>t</mi><mi class="tml-med-pad">n</mi></msup><mo>=</mo><mfrac><mn>1</mn><msqrt><mrow><mn>1</mn><mo>−</mo><mn>2</mn><mi>x</mi><mi>t</mi><mo>+</mo><msup><mi>t</mi><mn class="tml-med-pad">2</mn></msup></mrow></msqrt></mfrac></mrow></math></div>
+  <pre class="lean" tabindex="0"><code><span class="t0">theorem</span> <span class="t1">legendre_generating_function</span> (x : ℂ) :
+    ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ),
+      HasSum (<span class="t0">fun</span> n : ℕ =&gt; ₂F₁ (-n : ℂ) (n + <span class="t2">1</span> : ℂ) (<span class="t2">1</span> : ℂ) ((<span class="t2">1</span> - x) / <span class="t2">2</span>) * t ^ n)
+        ((<span class="t2">1</span> - <span class="t2">2</span> * x * t + t ^ <span class="t2">2</span>) ^ (-<span class="t2">1</span> / <span class="t2">2</span> : ℂ))</code></pre>
+  <p>That is a special case of a more general theorem. Take any quadratic <math><mrow><mi>φ</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mi>a</mi><msup><mi>z</mi><mn class="tml-sml-pad">2</mn></msup><mo>+</mo><mi>b</mi><mi>z</mi><mo>+</mo><mi>c</mi></mrow></math> with complex coefficients, and any complex <math><mi>x</mi></math>. Then for all small enough <math><mi>t</mi></math>,</p>
+  <div class="eq"><math display="block" class="tml-display" style="display:block math;"><mrow><mrow><munderover><mo movablelimits="false">∑</mo><mrow><mi>n</mi><mo>=</mo><mn>0</mn></mrow><mi>∞</mi></munderover></mrow><msub><mi>P</mi><mi>n</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><msup><mi>t</mi><mi class="tml-med-pad">n</mi></msup><mo>=</mo><mfrac><mn>1</mn><msqrt><mrow><msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>1</mn><mo>−</mo><mi>b</mi><mi>t</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mn>2</mn></msup><mo>−</mo><mn>4</mn><mi>a</mi><mi>t</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo>+</mo><mi>c</mi><mi>t</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></msqrt></mfrac><mo separator="true">,</mo><mspace width="2em"></mspace><msub><mi>P</mi><mi>n</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mfrac><mn>1</mn><mrow><mi>n</mi><mo form="postfix" stretchy="false" lspace="0em" rspace="0em">!</mo></mrow></mfrac><mfrac><msup><mi>d</mi><mi class="tml-lrg-pad">n</mi></msup><mrow><mi>d</mi><msup><mi>x</mi><mi class="tml-sml-pad">n</mi></msup></mrow></mfrac><mi>φ</mi><msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>n</mi></msup></mrow></math></div>
+  <pre class="lean" tabindex="0"><code><span class="t0">theorem</span> <span class="t1">generating_function</span> (a b c x : ℂ) :
+    ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ),
+      HasSum (<span class="t0">fun</span> n : ℕ =&gt; iteratedDeriv n (<span class="t0">fun</span> z : ℂ =&gt; (a * z ^ <span class="t2">2</span> + b * z + c) ^ n) x / n ! * t ^ n)
+        (((<span class="t2">1</span> - b * t) ^ <span class="t2">2</span> - <span class="t2">4</span> * a * t * (x + c * t)) ^ (-<span class="t2">1</span> / <span class="t2">2</span> : ℂ))</code></pre>
+  <p>Two bits of notation: <code>∀ᶠ t in 𝓝 0</code> means “for all <code>t</code> close enough to 0”, and <code>HasSum f s</code> means “the series <code>f</code> converges to <code>s</code>”.</p>
+  <p>Choosing <math><mrow><mi>φ</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mi>z</mi><mn class="tml-sml-pad">2</mn></msup><mo>−</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>/</mi><mn>2</mn></mrow></math> gives the Legendre case. Any other quadratic works too. The file also does <math><mrow><mn>7</mn><msup><mi>z</mi><mn class="tml-sml-pad">2</mn></msup><mo>−</mo><mn>3</mn><mi>z</mi><mo>+</mo><mn>11</mn></mrow></math> at <math><mrow><mi>x</mi><mo>=</mo><mn>5</mn></mrow></math>, which gives <math><mrow><mn>1</mn><mi>/</mi><msqrt><mrow><mn>1</mn><mo>−</mo><mn>134</mn><mi>t</mi><mo>−</mo><mn>299</mn><msup><mi>t</mi><mn class="tml-med-pad">2</mn></msup></mrow></msqrt></mrow></math>.</p>
+
+  <h2>Step 1: turn each coefficient into a contour integral</h2>
+  <p>Cauchy’s formula for derivatives says that the <math><mi>n</mi></math>th derivative of a function at <math><mi>x</mi></math> is an integral around a circle centered at <math><mi>x</mi></math>. Applied to <math><msup><mi>φ</mi><mi>n</mi></msup></math>:</p>
+  <div class="eq"><math display="block" class="tml-display" style="display:block math;"><mrow><msub><mi>P</mi><mi>n</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mfrac><mn>1</mn><mrow><mn>2</mn><mi>π</mi><mi>i</mi></mrow></mfrac><msub><mo movablelimits="false">∮</mo><mrow><mi>|</mi><mi>z</mi><mo>−</mo><mi>x</mi><mi>|</mi><mo>=</mo><mi>R</mi></mrow></msub><mfrac><mrow><mi>φ</mi><msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>n</mi></msup></mrow><msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo>−</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></msup></mfrac><mspace width="0.1667em"></mspace><mi>d</mi><mi>z</mi></mrow></math></div>
+  <pre class="lean" tabindex="0"><code><span class="t0">lemma</span> <span class="t1">coeff_eq_contour</span> (a b c x : ℂ) {R : ℝ} (hR : <span class="t2">0</span> &lt; R) (n : ℕ) :
+    iteratedDeriv n (<span class="t0">fun</span> z : ℂ =&gt; (a * z ^ <span class="t2">2</span> + b * z + c) ^ n) x / n ! =
+      (<span class="t2">2</span> * π * I)⁻¹ * ∮ z <span class="t0">in</span> C(x, R), (a * z ^ <span class="t2">2</span> + b * z + c) ^ n / (z - x) ^ (n + <span class="t2">1</span>)</code></pre>
+
+  <h2>Step 2: sum the series under the integral</h2>
+  <p>Multiply by <math><msup><mi>t</mi><mi class="tml-med-pad">n</mi></msup></math> and add up. Inside the integral this is a geometric series with ratio <math><mrow><mi>t</mi><mi>φ</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>/</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo>−</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, so it collapses:</p>
+  <div class="eq"><math display="block" class="tml-display" style="display:block math;"><mrow><mrow><munderover><mo movablelimits="false">∑</mo><mrow><mi>n</mi><mo>=</mo><mn>0</mn></mrow><mi>∞</mi></munderover></mrow><msub><mi>P</mi><mi>n</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><msup><mi>t</mi><mi class="tml-med-pad">n</mi></msup><mo>=</mo><mfrac><mn>1</mn><mrow><mn>2</mn><mi>π</mi><mi>i</mi></mrow></mfrac><msub><mo movablelimits="false">∮</mo><mrow><mi>|</mi><mi>z</mi><mo>−</mo><mi>x</mi><mi>|</mi><mo>=</mo><mi>R</mi></mrow></msub><mfrac><mrow><mi>d</mi><mi>z</mi></mrow><mrow><mi>z</mi><mo>−</mo><mi>x</mi><mo>−</mo><mi>t</mi><mi>φ</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></mfrac></mrow></math></div>
+  <p>This needs <math><mrow><mi>|</mi><mi>t</mi><mi>φ</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>|</mi><mo>&lt;</mo><mi>R</mi></mrow></math> on the circle, which is the hypothesis <code>hsmall</code> below. On paper, swapping the sum and the integral often gets a single sentence. Lean requires the justification, which here is the dominated convergence theorem.</p>
+  <pre class="lean" tabindex="0"><code><span class="t0">lemma</span> <span class="t1">sum_under_contour</span> (a b c x t : ℂ) {R : ℝ} (hR : <span class="t2">0</span> &lt; R)
+    (hsmall : ∀ z ∈ sphere x R, ‖t * (a * z ^ <span class="t2">2</span> + b * z + c)‖ &lt; R) :
+    HasSum (<span class="t0">fun</span> n : ℕ =&gt; t ^ n * ∮ z <span class="t0">in</span> C(x, R), (a * z ^ <span class="t2">2</span> + b * z + c) ^ n / (z - x) ^ (n + <span class="t2">1</span>))
+      (∮ z <span class="t0">in</span> C(x, R), (z - x - t * (a * z ^ <span class="t2">2</span> + b * z + c))⁻¹)</code></pre>
+
+  <h2>Step 3: find the poles and take the residue</h2>
+  <p>The poles are the zeros of <math><mrow><mi>z</mi><mo>−</mo><mi>x</mi><mo>−</mo><mi>t</mi><mi>φ</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>. That is at most quadratic in <math><mi>z</mi></math>, so there are at most two. If <math><mi>w</mi></math> is one of them, the denominator factors:</p>
+  <div class="eq"><math display="block" class="tml-display" style="display:block math;"><mrow><mi>z</mi><mo>−</mo><mi>x</mi><mo>−</mo><mi>t</mi><mi>φ</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo>−</mo><mi>w</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mrow><mo fence="true" form="prefix" symmetric="true" minsize="1.2em" maxsize="1.2em">(</mo><mn>1</mn><mo>−</mo><mi>t</mi><mi>b</mi><mo>−</mo><mi>t</mi><mi>a</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>z</mi><mo>+</mo><mi>w</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" symmetric="true" minsize="1.2em" maxsize="1.2em">)</mo></mrow></mrow></math></div>
+  <p>If <math><mi>w</mi></math> is inside the circle and the second factor is never zero there, the integral picks up exactly one residue, at <math><mi>w</mi></math>:</p>
+  <div class="eq"><math display="block" class="tml-display" style="display:block math;"><mfrac><mn>1</mn><mrow><mn>1</mn><mo>−</mo><mi>t</mi><mi>b</mi><mo>−</mo><mn>2</mn><mi>t</mi><mi>a</mi><mi>w</mi></mrow></mfrac></math></div>
+  <figure class="diagram"><div class="diagram-scroll"><svg viewBox="0 0 660 320" role="img" aria-label="The complex plane with a circle of radius 1 around x = 0.6. The pole at 0.387 is inside the circle and the pole at 3.612 is outside.">
+<line class="line" x1="10" y1="160" x2="650" y2="160"/><line class="line" x1="90.0" y1="20" x2="90.0" y2="300"/>
+<circle cx="168.0" cy="160" r="130" fill="var(--link)" fill-opacity="0.1" stroke="var(--link)" stroke-width="2"/>
+<path d="M 161 23 l 12 7 l -12 7 z" transform="rotate(180 168.0 30)" fill="var(--link)"/>
+<circle cx="168.0" cy="160" r="4" fill="var(--text)"/><text x="168.0" y="184" text-anchor="middle" font-size="15">x = 0.6</text>
+<g stroke="var(--pole)" stroke-width="3"><path d="M 134.4 154 l 12 12 m 0 -12 l -12 12"/><path d="M 553.6 154 l 12 12 m 0 -12 l -12 12"/></g>
+<text x="140.4" y="144" text-anchor="middle" font-size="15">w ≈ 0.387</text><text x="559.6" y="144" text-anchor="middle" font-size="15">other pole ≈ 3.612</text>
+<text class="quiet" x="317.5" y="60" font-size="14">contour: |z − x| = 1</text></svg></div>
+<figcaption>The Legendre case at x = 0.6, t = 0.5, to scale. Only the pole at w contributes.</figcaption></figure>
+  <pre class="lean" tabindex="0"><code><span class="t0">lemma</span> <span class="t1">residue</span> (a b c x t w : ℂ) {R : ℝ}
+    (hw : w ∈ ball x R) (hroot : w - x - t * (a * w ^ <span class="t2">2</span> + b * w + c) = <span class="t2">0</span>)
+    (hout : ∀ z ∈ closedBall x R, <span class="t2">1</span> - t * b - t * a * (z + w) ≠ <span class="t2">0</span>) :
+    ∮ z <span class="t0">in</span> C(x, R), (z - x - t * (a * z ^ <span class="t2">2</span> + b * z + c))⁻¹ =
+      <span class="t2">2</span> * π * I * (<span class="t2">1</span> - t * b - t * a * (w + w))⁻¹</code></pre>
+
+  <h2>Step 4: prove that the contour exists</h2>
+  <p>Steps 2 and 3 assumed a circle with the right properties. This step supplies it. The quadratic formula, written in a form that still makes sense at <math><mrow><mi>t</mi><mo>=</mo><mn>0</mn></mrow></math>, gives the pole:</p>
+  <div class="eq"><math display="block" class="tml-display" style="display:block math;"><mrow><mi>w</mi><mo>=</mo><mfrac><mrow><mn>2</mn><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo>+</mo><mi>c</mi><mi>t</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow><mrow><mn>1</mn><mo>−</mo><mi>b</mi><mi>t</mi><mo>+</mo><msqrt><mrow><msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>1</mn><mo>−</mo><mi>b</mi><mi>t</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mn>2</mn></msup><mo>−</mo><mn>4</mn><mi>a</mi><mi>t</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo>+</mo><mi>c</mi><mi>t</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></msqrt></mrow></mfrac></mrow></math></div>
+  <p>As <math><mi>t</mi></math> goes to 0, <math><mi>w</mi></math> moves to <math><mi>x</mi></math>, the center of the circle, while the other pole (if there is one) runs off to infinity. So for any radius <math><mi>R</mi></math>, once <math><mi>t</mi></math> is small enough, one pole is inside, the other is outside, and the geometric series converges on the circle. Substituting <math><mi>w</mi></math> into the residue leaves exactly the square root in the theorem.</p>
+  <pre class="lean" tabindex="0"><code><span class="t0">theorem</span> <span class="t1">contour_exists</span> (a b c x : ℂ) {R : ℝ} (hR : <span class="t2">0</span> &lt; R) :
+    ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ), ∃ w ∈ ball x R,
+      w - x - t * (a * w ^ <span class="t2">2</span> + b * w + c) = <span class="t2">0</span> ∧
+      (∀ z ∈ closedBall x R, <span class="t2">1</span> - t * b - t * a * (z + w) ≠ <span class="t2">0</span>) ∧
+      (∀ z ∈ sphere x R, ‖t * (a * z ^ <span class="t2">2</span> + b * z + c)‖ &lt; R) ∧
+      <span class="t2">1</span> - t * b - t * a * (w + w) = ((<span class="t2">1</span> - b * t) ^ <span class="t2">2</span> - <span class="t2">4</span> * a * t * (x + c * t)) ^ (<span class="t2">1</span> / <span class="t2">2</span> : ℂ)</code></pre>
+  <p>Read the conclusion line by line: there is a <code>w</code> inside the circle; it is a pole; there is no other pole in the closed disc; the series converges on the circle; and the residue’s denominator is the square root we want.</p>
+
+  <h2>Step 5: recognize the hypergeometric function</h2>
+  <p>The last piece connects <math><msub><mi>P</mi><mi>n</mi></msub></math> to Mathlib’s own definition of the Gauss hypergeometric function <code>₂F₁</code>. Expanding <math><msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mi>z</mi><mn class="tml-sml-pad">2</mn></msup><mo>−</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>/</mi><mn>2</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>n</mi></msup></math> in powers of <math><mrow><mi>z</mi><mo>−</mo><mn>1</mn></mrow></math> and differentiating <math><mi>n</mi></math> times gives the same finite sum as the hypergeometric series:</p>
+  <div class="eq"><math display="block" class="tml-display" style="display:block math;"><mrow><mrow><munderover><mo movablelimits="false">∑</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mi>n</mi></munderover></mrow><mrow><mo fence="true">(</mo><mfrac linethickness="0px"><mi>n</mi><mi>k</mi></mfrac><mo fence="true">)</mo></mrow><mrow><mo fence="true">(</mo><mfrac linethickness="0px"><mrow><mi>n</mi><mo>+</mo><mi>k</mi></mrow><mi>k</mi></mfrac><mo fence="true">)</mo></mrow><msup><mrow><mo fence="true" form="prefix" stretchy="true">(</mo><mfrac><mrow><mi>x</mi><mo>−</mo><mn>1</mn></mrow><mn>2</mn></mfrac><mo fence="true" form="postfix" stretchy="true">)</mo></mrow><mi>k</mi></msup></mrow></math></div>
+  <pre class="lean" tabindex="0"><code><span class="t0">theorem</span> <span class="t1">legendre_eq_hypergeometric</span> (n : ℕ) (x : ℂ) :
+    iteratedDeriv n (<span class="t0">fun</span> z : ℂ =&gt; (<span class="t2">1</span> / <span class="t2">2</span> * z ^ <span class="t2">2</span> + <span class="t2">0</span> * z + -<span class="t2">1</span> / <span class="t2">2</span>) ^ n) x / n ! =
+      ₂F₁ (-n : ℂ) (n + <span class="t2">1</span> : ℂ) (<span class="t2">1</span> : ℂ) ((<span class="t2">1</span> - x) / <span class="t2">2</span>)</code></pre>
+
+  <h2>What Lean does, and what it doesn’t</h2>
+  <p>Lean did not come up with this contour. As in a paper, the idea has to come from somewhere: a person, or an AI. What Lean does is check that the argument has no gaps. If the pole were on the wrong side of the circle, or the series didn’t converge there, the file would not compile.</p>
+  <p>The result isn’t new mathematics either. The Legendre generating function is classical. The point is that this style of proof, with contours, poles and residues, can be written so that a computer verifies all of it.</p>
+
+  <h2>Check it yourself</h2>
+  <p><a href="https://live.lean-lang.org/#url=https%3A%2F%2Fgmmeyer.com%2Flean%2FContourGeneratingFunction.lean" target="_blank" rel="noopener">Open the proof in the Lean web editor</a> and give it a minute to load. No error messages means it checked. The last lines of the file print the axioms each theorem relies on. They should list only <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code>, which are Lean’s three standard ones. An unfinished proof would show <code>sorryAx</code>.</p>
+  <p>To try your own example, change the numbers in <code>pick_your_own</code>. The file was compiled with Lean and Mathlib v4.37.1.</p>
+
+  <h2 id="code">The full code</h2>
+  <pre class="lean" tabindex="0"><code><span class="t0">import</span> Mathlib
+
+<span class="t3">/-!</span>
+<span class="t3"># Finding a contour and its poles to get a generating function, in Lean 4</span>
+
+<span class="t3">Let `φ(z) = az² + bz + c` and `Pₙ(x) = (1/n!) dⁿ/dxⁿ φ(x)ⁿ`. The textbook argument, fully checked:</span>
+
+<span class="t3">1. `Pₙ(x) = (1/2πi) ∮ φ(z)ⁿ / (z - x)ⁿ⁺¹ dz`</span>
+<span class="t3">2. sum over `n`: `∑ Pₙ(x) tⁿ = (1/2πi) ∮ dz / (z - x - t φ(z))`</span>
+<span class="t3">3. exactly one pole is inside the contour, so take its residue</span>
+<span class="t3">4. prove that such a contour exists</span>
+
+<span class="t3">The result is `1 / √((1 - bt)² - 4at(x + ct))`, for any `a b c x : ℂ` and small `t`.</span>
+<span class="t3">Compiled with Lean and Mathlib v4.37.1. Paste into https://live.lean-lang.org to check it.</span>
+<span class="t3">-/</span>
+
+<span class="t0">open</span> Complex Metric Filter Topology
+<span class="t0">open</span> <span class="t0">scoped</span> Real Nat
+
+<span class="t3">/-- **Step 1.** Each coefficient is a contour integral (Cauchy's formula for derivatives). -/</span>
+<span class="t0">lemma</span> <span class="t1">coeff_eq_contour</span> (a b c x : ℂ) {R : ℝ} (hR : <span class="t2">0</span> &lt; R) (n : ℕ) :
+    iteratedDeriv n (<span class="t0">fun</span> z : ℂ =&gt; (a * z ^ <span class="t2">2</span> + b * z + c) ^ n) x / n ! =
+      (<span class="t2">2</span> * π * I)⁻¹ * ∮ z <span class="t0">in</span> C(x, R), (a * z ^ <span class="t2">2</span> + b * z + c) ^ n / (z - x) ^ (n + <span class="t2">1</span>) := <span class="t0">by</span>
+  <span class="t0">have</span> hd : Differentiable ℂ (<span class="t0">fun</span> z : ℂ =&gt; (a * z ^ <span class="t2">2</span> + b * z + c) ^ n) := <span class="t0">by</span> fun_prop
+  <span class="t0">have</span> h := hd.diffContOnCl.circleIntegral_one_div_sub_center_pow_smul (c := x) hR n
+  simp only [smul_eq_mul, one_div_mul_eq_div] at h
+  rw [h]
+  <span class="t0">have</span> := two_pi_I_ne_zero
+  <span class="t0">have</span> : (n ! : ℂ) ≠ <span class="t2">0</span> := <span class="t0">by</span> exact_mod_cast n.factorial_ne_zero
+  field_simp
+
+<span class="t3">/-- **Step 2.** Sum the geometric series *under* the integral sign (dominated convergence).</span>
+<span class="t3">This is where the poles appear: the zeros of `z - x - t φ(z)`. -/</span>
+<span class="t0">lemma</span> <span class="t1">sum_under_contour</span> (a b c x t : ℂ) {R : ℝ} (hR : <span class="t2">0</span> &lt; R)
+    (hsmall : ∀ z ∈ sphere x R, ‖t * (a * z ^ <span class="t2">2</span> + b * z + c)‖ &lt; R) :
+    HasSum (<span class="t0">fun</span> n : ℕ =&gt; t ^ n * ∮ z <span class="t0">in</span> C(x, R), (a * z ^ <span class="t2">2</span> + b * z + c) ^ n / (z - x) ^ (n + <span class="t2">1</span>))
+      (∮ z <span class="t0">in</span> C(x, R), (z - x - t * (a * z ^ <span class="t2">2</span> + b * z + c))⁻¹) := <span class="t0">by</span>
+  obtain ⟨z₀, hz₀, hmax⟩ := (isCompact_sphere x R).exists_isMaxOn
+    (NormedSpace.sphere_nonempty.<span class="t2">2</span> hR.le)
+    (f := <span class="t0">fun</span> z =&gt; ‖t * (a * z ^ <span class="t2">2</span> + b * z + c)‖) (<span class="t0">by</span> fun_prop)
+  set M := ‖t * (a * z₀ ^ <span class="t2">2</span> + b * z₀ + c)‖ <span class="t0">with</span> hM
+  <span class="t0">have</span> hq : M / R &lt; <span class="t2">1</span> := (div_lt_one hR).<span class="t2">2</span> (hsmall z₀ hz₀)
+  <span class="t0">have</span> hq0 : <span class="t2">0</span> ≤ M / R := <span class="t0">by</span> positivity
+  <span class="t0">have</span> hgeo := summable_geometric_of_lt_one hq0 hq
+  <span class="t0">have</span> hne : ∀ θ, circleMap x R θ - x ≠ <span class="t2">0</span> := <span class="t0">fun</span> θ =&gt;
+    sub_ne_zero.<span class="t2">2</span> (circleMap_ne_center hR.ne')
+  <span class="t0">have</span> hnorm : ∀ θ, ‖circleMap x R θ - x‖ = R := <span class="t0">fun</span> θ =&gt; <span class="t0">by</span> simp [abs_of_pos hR]
+  <span class="t0">have</span> key := intervalIntegral.hasSum_integral_of_dominated_convergence
+    (μ := MeasureTheory.volume) (a := <span class="t2">0</span>) (b := <span class="t2">2</span> * π)
+    (F := <span class="t0">fun</span> (n : ℕ) θ =&gt; deriv (circleMap x R) θ • (t ^ n *
+      ((a * circleMap x R θ ^ <span class="t2">2</span> + b * circleMap x R θ + c) ^ n / (circleMap x R θ - x) ^ (n + <span class="t2">1</span>))))
+    (f := <span class="t0">fun</span> θ =&gt; deriv (circleMap x R) θ •
+      (circleMap x R θ - x - t * (a * circleMap x R θ ^ <span class="t2">2</span> + b * circleMap x R θ + c))⁻¹)
+    (<span class="t0">fun</span> n _ =&gt; (M / R) ^ n) ?_ ?_ ?_ ?_ ?_
+  · simp only [← circleIntegral.integral_const_mul]
+    exact key
+  · intro n
+    refine Continuous.aestronglyMeasurable ?_
+    simp only [deriv_circleMap]
+    <span class="t0">have</span> := continuous_circleMap x R
+    <span class="t0">have</span> := continuous_circleMap <span class="t2">0</span> R
+    <span class="t0">have</span> h1 : Continuous <span class="t0">fun</span> θ =&gt; (a * circleMap x R θ ^ <span class="t2">2</span> + b * circleMap x R θ + c) ^ n := <span class="t0">by</span>
+      fun_prop
+    <span class="t0">have</span> h2 : Continuous <span class="t0">fun</span> θ =&gt; (circleMap x R θ - x) ^ (n + <span class="t2">1</span>) := <span class="t0">by</span> fun_prop
+    <span class="t0">have</span> h3 : Continuous <span class="t0">fun</span> θ =&gt; circleMap <span class="t2">0</span> R θ * I := <span class="t0">by</span> fun_prop
+    exact h3.smul (continuous_const.mul (h1.div h2 <span class="t0">fun</span> θ =&gt; pow_ne_zero _ (hne θ)))
+  · refine <span class="t0">fun</span> n =&gt; .of_forall <span class="t0">fun</span> θ _ =&gt; ?_
+    <span class="t0">have</span> h1 : ‖t * (a * circleMap x R θ ^ <span class="t2">2</span> + b * circleMap x R θ + c)‖ ≤ M :=
+      hmax (circleMap_mem_sphere x hR.le θ)
+    <span class="t0">have</span> h2 : ‖deriv (circleMap x R) θ‖ = R := <span class="t0">by</span> simp [abs_of_pos hR]
+    rw [norm_smul, h2, ← mul_div_assoc, ← mul_pow, norm_div, norm_pow, norm_pow, hnorm, pow_succ,
+      div_pow]
+    <span class="t0">have</span> : ‖t * (a * circleMap x R θ ^ <span class="t2">2</span> + b * circleMap x R θ + c)‖ ^ n ≤ M ^ n := <span class="t0">by</span> gcongr
+    <span class="t0">calc</span> _ = ‖t * (a * circleMap x R θ ^ <span class="t2">2</span> + b * circleMap x R θ + c)‖ ^ n / R ^ n := <span class="t0">by</span>
+          field_simp; ring
+      _ ≤ _ := <span class="t0">by</span> gcongr
+  · exact .of_forall <span class="t0">fun</span> _ _ =&gt; hgeo
+  · exact intervalIntegrable_const
+  · refine .of_forall <span class="t0">fun</span> θ _ =&gt; ?_
+    <span class="t0">have</span> h1 := hsmall _ (circleMap_mem_sphere x hR.le θ)
+    refine HasSum.const_smul _ ?_
+    <span class="t0">have</span> h3 : ‖t * (a * circleMap x R θ ^ <span class="t2">2</span> + b * circleMap x R θ + c) / (circleMap x R θ - x)‖ &lt; <span class="t2">1</span> := <span class="t0">by</span>
+      rw [norm_div, hnorm]; exact (div_lt_one hR).<span class="t2">2</span> h1
+    convert! (hasSum_geometric_of_norm_lt_one h3).mul_left (circleMap x R θ - x)⁻¹ <span class="t0">using</span> <span class="t2">1</span>
+    · ext n; rw [div_pow, mul_pow, pow_succ (circleMap x R θ - x) n, ← mul_div_assoc, inv_mul_eq_div, div_div]
+    · rw [← mul_inv, mul_sub, mul_div_cancel₀ _ (hne θ), mul_one]
+
+<span class="t3">/-- **Step 3.** The pole `w` is inside the contour and the other one is outside, so the integral is</span>
+<span class="t3">`2πi` times the residue at `w`. -/</span>
+<span class="t0">lemma</span> <span class="t1">residue</span> (a b c x t w : ℂ) {R : ℝ}
+    (hw : w ∈ ball x R) (hroot : w - x - t * (a * w ^ <span class="t2">2</span> + b * w + c) = <span class="t2">0</span>)
+    (hout : ∀ z ∈ closedBall x R, <span class="t2">1</span> - t * b - t * a * (z + w) ≠ <span class="t2">0</span>) :
+    ∮ z <span class="t0">in</span> C(x, R), (z - x - t * (a * z ^ <span class="t2">2</span> + b * z + c))⁻¹ =
+      <span class="t2">2</span> * π * I * (<span class="t2">1</span> - t * b - t * a * (w + w))⁻¹ := <span class="t0">by</span>
+  <span class="t0">have</span> hd : DifferentiableOn ℂ (<span class="t0">fun</span> z =&gt; (<span class="t2">1</span> - t * b - t * a * (z + w))⁻¹) (closedBall x R) :=
+    DifferentiableOn.inv (<span class="t0">by</span> fun_prop) hout
+  rw [← smul_eq_mul (<span class="t2">2</span> * π * I), ← hd.circleIntegral_sub_inv_smul hw]
+  congr <span class="t2">1</span>; ext z
+  rw [smul_eq_mul, ← mul_inv]
+  congr <span class="t2">1</span>
+  linear_combination hroot
+
+<span class="t3">/-- Quadratic-formula algebra for the pole. -/</span>
+<span class="t0">lemma</span> <span class="t1">pole_alg</span> {a b c x t s w : ℂ} (h1 : <span class="t2">1</span> - b * t + s ≠ <span class="t2">0</span>)
+    (hsq : s ^ <span class="t2">2</span> = (<span class="t2">1</span> - b * t) ^ <span class="t2">2</span> - <span class="t2">4</span> * a * t * (x + c * t))
+    (hw : w * (<span class="t2">1</span> - b * t + s) = <span class="t2">2</span> * (x + c * t)) :
+    w - x - t * (a * w ^ <span class="t2">2</span> + b * w + c) = <span class="t2">0</span> ∧ <span class="t2">1</span> - t * b - t * a * (w + w) = s := <span class="t0">by</span>
+  constructor
+  · apply mul_right_cancel₀ (pow_ne_zero <span class="t2">2</span> h1)
+    linear_combination ((<span class="t2">1</span> - b * t) * (<span class="t2">1</span> - b * t + s)
+      - t * a * (w * (<span class="t2">1</span> - b * t + s) + <span class="t2">2</span> * (x + c * t))) * hw - (x + c * t) * hsq
+  · apply mul_right_cancel₀ h1
+    linear_combination (-<span class="t2">2</span> * a * t) * hw - hsq
+
+<span class="t3">/-- **Step 4: finding the contour and the poles.** For all small `t`, the circle `|z - x| = R` works:</span>
+<span class="t3">there is a pole `w` inside it, any other pole is outside, the geometric series converges on it,</span>
+<span class="t3">and the residue is `1 / √((1 - bt)² - 4at(x + ct))`. -/</span>
+<span class="t0">theorem</span> <span class="t1">contour_exists</span> (a b c x : ℂ) {R : ℝ} (hR : <span class="t2">0</span> &lt; R) :
+    ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ), ∃ w ∈ ball x R,
+      w - x - t * (a * w ^ <span class="t2">2</span> + b * w + c) = <span class="t2">0</span> ∧
+      (∀ z ∈ closedBall x R, <span class="t2">1</span> - t * b - t * a * (z + w) ≠ <span class="t2">0</span>) ∧
+      (∀ z ∈ sphere x R, ‖t * (a * z ^ <span class="t2">2</span> + b * z + c)‖ &lt; R) ∧
+      <span class="t2">1</span> - t * b - t * a * (w + w) = ((<span class="t2">1</span> - b * t) ^ <span class="t2">2</span> - <span class="t2">4</span> * a * t * (x + c * t)) ^ (<span class="t2">1</span> / <span class="t2">2</span> : ℂ) := <span class="t0">by</span>
+  obtain ⟨s, hs⟩ : ∃ s : ℂ → ℂ, s = <span class="t0">fun</span> t =&gt;
+      ((<span class="t2">1</span> - b * t) ^ <span class="t2">2</span> - <span class="t2">4</span> * a * t * (x + c * t)) ^ (<span class="t2">1</span> / <span class="t2">2</span> : ℂ) := ⟨_, rfl⟩
+  <span class="t0">have</span> hs0 : s <span class="t2">0</span> = <span class="t2">1</span> := <span class="t0">by</span> simp [hs]
+  <span class="t0">have</span> hsc : ContinuousAt s <span class="t2">0</span> := <span class="t0">by</span>
+    rw [hs]
+    <span class="t0">have</span> h : ContinuousAt (<span class="t0">fun</span> t : ℂ =&gt; (<span class="t2">1</span> - b * t) ^ <span class="t2">2</span> - <span class="t2">4</span> * a * t * (x + c * t)) <span class="t2">0</span> := <span class="t0">by</span> fun_prop
+    exact h.cpow continuousAt_const (<span class="t0">by</span> simp)
+  <span class="t0">have</span> hsq : ∀ t, s t ^ <span class="t2">2</span> = (<span class="t2">1</span> - b * t) ^ <span class="t2">2</span> - <span class="t2">4</span> * a * t * (x + c * t) := <span class="t0">fun</span> t =&gt; <span class="t0">by</span>
+    rw [hs, ← cpow_nat_mul]; norm_num
+  obtain ⟨w, hw⟩ : ∃ w : ℂ → ℂ, w = <span class="t0">fun</span> t =&gt; <span class="t2">2</span> * (x + c * t) / (<span class="t2">1</span> - b * t + s t) := ⟨_, rfl⟩
+  <span class="t0">have</span> hden0 : (<span class="t0">fun</span> t =&gt; <span class="t2">1</span> - b * t + s t) <span class="t2">0</span> ≠ <span class="t2">0</span> := <span class="t0">by</span> simp only [hs0]; norm_num
+  <span class="t0">have</span> hdc : ContinuousAt (<span class="t0">fun</span> t =&gt; <span class="t2">1</span> - b * t + s t) <span class="t2">0</span> := <span class="t0">by</span> fun_prop
+  <span class="t0">have</span> hwc : ContinuousAt w <span class="t2">0</span> := <span class="t0">by</span>
+    rw [hw]
+    <span class="t0">have</span> hn : ContinuousAt (<span class="t0">fun</span> t : ℂ =&gt; <span class="t2">2</span> * (x + c * t)) <span class="t2">0</span> := <span class="t0">by</span> fun_prop
+    exact hn.div₀ hdc hden0
+  <span class="t0">have</span> hw0 : w <span class="t2">0</span> = x := <span class="t0">by</span> simp only [hw, hs0]; norm_num
+  <span class="t0">have</span> hwD : ∀ t, <span class="t2">1</span> - b * t + s t ≠ <span class="t2">0</span> → w t * (<span class="t2">1</span> - b * t + s t) = <span class="t2">2</span> * (x + c * t) :=
+    <span class="t0">fun</span> t h =&gt; <span class="t0">by</span> rw [hw]; exact div_mul_cancel₀ _ h
+  <span class="t3">-- a uniform bound for `φ` and `z` on the closed disc</span>
+  obtain ⟨M, hM⟩ := (isCompact_closedBall x R).exists_bound_of_continuousOn
+    (f := <span class="t0">fun</span> z : ℂ =&gt; a * z ^ <span class="t2">2</span> + b * z + c) (Continuous.continuousOn (<span class="t0">by</span> fun_prop))
+  obtain ⟨N, hN⟩ := (isCompact_closedBall x R).exists_bound_of_continuousOn
+    (f := <span class="t0">fun</span> z : ℂ =&gt; z) continuousOn_id
+  <span class="t0">have</span> e1 : ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ), <span class="t2">1</span> - b * t + s t ≠ <span class="t2">0</span> := hdc.eventually_ne hden0
+  <span class="t0">have</span> e2 : ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ), w t ∈ ball x R :=
+    hwc.eventually_mem (hw0.symm ▸ ball_mem_nhds x hR)
+  <span class="t0">have</span> e3 : ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ), ‖t‖ * M &lt; R := <span class="t0">by</span>
+    <span class="t0">have</span> : ContinuousAt (<span class="t0">fun</span> t : ℂ =&gt; ‖t‖ * M) <span class="t2">0</span> := <span class="t0">by</span> fun_prop
+    exact this.eventually_lt continuousAt_const (<span class="t0">by</span> simpa)
+  <span class="t0">have</span> e4 : ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ), ‖t‖ * (‖b‖ + ‖a‖ * (N + N)) &lt; <span class="t2">1</span> := <span class="t0">by</span>
+    <span class="t0">have</span> : ContinuousAt (<span class="t0">fun</span> t : ℂ =&gt; ‖t‖ * (‖b‖ + ‖a‖ * (N + N))) <span class="t2">0</span> := <span class="t0">by</span> fun_prop
+    exact this.eventually_lt continuousAt_const (<span class="t0">by</span> simp)
+  filter_upwards [e1, e2, e3, e4] <span class="t0">with</span> t h1 h2 h3 h4
+  <span class="t0">have</span> hwt := hwD t h1
+  obtain ⟨hroot, hlin⟩ := pole_alg h1 (hsq t) hwt
+  refine ⟨w t, h2, hroot, ?_, ?_, hlin.trans (congrFun hs t)⟩
+  · intro z hz h0
+    <span class="t0">have</span> : ‖t * b + t * a * (z + w t)‖ &lt; <span class="t2">1</span> := <span class="t0">by</span>
+      <span class="t0">calc</span> _ ≤ ‖t‖ * ‖b‖ + ‖t‖ * ‖a‖ * (‖z‖ + ‖w t‖) := <span class="t0">by</span>
+            refine (norm_add_le _ _).trans ?_
+            rw [norm_mul, norm_mul, norm_mul]
+            gcongr
+            exact norm_add_le _ _
+        _ ≤ ‖t‖ * ‖b‖ + ‖t‖ * ‖a‖ * (N + N) := <span class="t0">by</span>
+            gcongr
+            · exact hN z hz
+            · exact hN _ (ball_subset_closedBall h2)
+        _ &lt; <span class="t2">1</span> := <span class="t0">by</span> linarith
+    <span class="t0">have</span> h5 : t * b + t * a * (z + w t) = <span class="t2">1</span> := <span class="t0">by</span> linear_combination -h0
+    simp [h5] at this
+  · intro z hz
+    rw [norm_mul]
+    exact (mul_le_mul_of_nonneg_left (hM z (sphere_subset_closedBall hz)) (norm_nonneg _)).trans_lt h3
+
+<span class="t3">/-- For `φ(z) = (z² - 1)/2` the coefficients are `₂F₁(-n, n+1; 1; (1-x)/2)`, the Legendre</span>
+<span class="t3">polynomials. `₂F₁` is Mathlib's own Gauss hypergeometric function. -/</span>
+<span class="t0">theorem</span> <span class="t1">legendre_eq_hypergeometric</span> (n : ℕ) (x : ℂ) :
+    iteratedDeriv n (<span class="t0">fun</span> z : ℂ =&gt; (<span class="t2">1</span> / <span class="t2">2</span> * z ^ <span class="t2">2</span> + <span class="t2">0</span> * z + -<span class="t2">1</span> / <span class="t2">2</span>) ^ n) x / n ! =
+      ₂F₁ (-n : ℂ) (n + <span class="t2">1</span> : ℂ) (<span class="t2">1</span> : ℂ) ((<span class="t2">1</span> - x) / <span class="t2">2</span>) := <span class="t0">by</span>
+  <span class="t3">-- the ₂F₁ series terminates</span>
+  <span class="t0">have</span> hF : ₂F₁ (-n : ℂ) (n + <span class="t2">1</span> : ℂ) (<span class="t2">1</span> : ℂ) ((<span class="t2">1</span> - x) / <span class="t2">2</span>) =
+      ∑ k ∈ Finset.range (n + <span class="t2">1</span>), (n.choose k * (n + k).choose k : ℂ) * ((x - <span class="t2">1</span>) / <span class="t2">2</span>) ^ k := <span class="t0">by</span>
+    rw [ordinaryHypergeometric_eq_tsum]
+    simp only
+    rw [tsum_eq_sum (s := Finset.range (n + <span class="t2">1</span>))]
+    · refine Finset.sum_congr rfl <span class="t0">fun</span> k _ =&gt; ?_
+      <span class="t0">have</span> h1 : (ascPochhammer ℂ k).eval (n + <span class="t2">1</span> : ℂ) = k ! * (n + k).choose k := <span class="t0">by</span>
+        <span class="t0">have</span> := ascPochhammer_nat_eq_natCast_ascFactorial ℂ (n + <span class="t2">1</span>) k
+        rw [Nat.ascFactorial_eq_factorial_mul_choose] at this
+        exact_mod_cast this
+      <span class="t0">have</span> h2 : (ascPochhammer ℂ k).eval (<span class="t2">1</span> : ℂ) = k ! := <span class="t0">by</span>
+        <span class="t0">have</span> := ascPochhammer_nat_eq_natCast_ascFactorial ℂ <span class="t2">1</span> k
+        rw [Nat.one_ascFactorial] at this
+        exact_mod_cast this
+      <span class="t0">have</span> h3 : (ascPochhammer ℂ k).eval (-n : ℂ) = (-<span class="t2">1</span>) ^ k * (k ! * n.choose k) := <span class="t0">by</span>
+        rw [ascPochhammer_eval_neg_eq_descPochhammer, descPochhammer_eval_eq_descFactorial,
+          Nat.descFactorial_eq_factorial_mul_choose]
+        push_cast; ring
+      <span class="t0">have</span> h4 : (k ! : ℂ) ≠ <span class="t2">0</span> := <span class="t0">by</span> exact_mod_cast k.factorial_ne_zero
+      rw [h1, h2, h3, smul_eq_mul, <span class="t0">show</span> (<span class="t2">1</span> - x) / <span class="t2">2</span> = -<span class="t2">1</span> * ((x - <span class="t2">1</span>) / <span class="t2">2</span>) <span class="t0">by</span> ring, mul_pow]
+      generalize ((x - <span class="t2">1</span>) / <span class="t2">2</span>) ^ k = y
+      <span class="t0">have</span> h5 : ((-<span class="t2">1</span> : ℂ) ^ k) * (-<span class="t2">1</span>) ^ k = <span class="t2">1</span> := <span class="t0">by</span> rw [← mul_pow]; simp
+      field_simp
+      linear_combination (n.choose k * (n + k).choose k * y : ℂ) * h5
+    · intro k hk
+      <span class="t0">have</span> : (ascPochhammer ℂ k).eval (-n : ℂ) = <span class="t2">0</span> :=
+        ascPochhammer_eval_neg_natCast_of_lt (<span class="t0">by</span> simpa <span class="t0">using</span> hk)
+      simp [this]
+  <span class="t3">-- expand Rodrigues' formula around z = 1</span>
+  <span class="t0">have</span> hφ : (<span class="t0">fun</span> z : ℂ =&gt; (<span class="t2">1</span> / <span class="t2">2</span> * z ^ <span class="t2">2</span> + <span class="t2">0</span> * z + -<span class="t2">1</span> / <span class="t2">2</span>) ^ n) = <span class="t0">fun</span> z =&gt;
+      ∑ k ∈ Finset.range (n + <span class="t2">1</span>), (n.choose k * (<span class="t2">1</span> / <span class="t2">2</span>) ^ k : ℂ) * (z - <span class="t2">1</span>) ^ (n + k) := <span class="t0">by</span>
+    ext z
+    rw [<span class="t0">show</span> (<span class="t2">1</span> / <span class="t2">2</span> * z ^ <span class="t2">2</span> + <span class="t2">0</span> * z + -<span class="t2">1</span> / <span class="t2">2</span> : ℂ) = (z - <span class="t2">1</span>) * ((z - <span class="t2">1</span>) / <span class="t2">2</span> + <span class="t2">1</span>) <span class="t0">by</span> ring, mul_pow,
+      add_pow, Finset.mul_sum]
+    refine Finset.sum_congr rfl <span class="t0">fun</span> k _ =&gt; ?_
+    rw [one_pow, div_pow, pow_add, one_div, inv_pow]; ring
+  rw [hF, hφ, iteratedDeriv_fun_sum (<span class="t0">fun</span> k _ =&gt; <span class="t0">by</span> fun_prop), Finset.sum_div]
+  refine Finset.sum_congr rfl <span class="t0">fun</span> k _ =&gt; ?_
+  rw [iteratedDeriv_const_mul_field, iteratedDeriv_comp_sub_const n (<span class="t0">fun</span> z : ℂ =&gt; z ^ (n + k)) <span class="t2">1</span>]
+  simp only [iteratedDeriv_pow, Nat.add_sub_cancel_left]
+  <span class="t0">have</span> h1 : (n + k).descFactorial n = n ! * (n + k).choose k := <span class="t0">by</span>
+    rw [Nat.descFactorial_eq_factorial_mul_choose, Nat.choose_symm_add]
+  <span class="t0">have</span> h4 : (n ! : ℂ) ≠ <span class="t2">0</span> := <span class="t0">by</span> exact_mod_cast n.factorial_ne_zero
+  rw [h1, div_pow, div_pow, one_pow]
+  push_cast
+  field_simp
+
+<span class="t3">/-- **Main theorem.** For *every* quadratic `φ(z) = az² + bz + c` and every `x`, for all small `t`,</span>
+<span class="t3">`∑ₙ (1/n!) (dⁿ/dxⁿ φ(x)ⁿ) tⁿ = 1 / √((1 - bt)² - 4at(x + ct))`. -/</span>
+<span class="t0">theorem</span> <span class="t1">generating_function</span> (a b c x : ℂ) :
+    ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ),
+      HasSum (<span class="t0">fun</span> n : ℕ =&gt; iteratedDeriv n (<span class="t0">fun</span> z : ℂ =&gt; (a * z ^ <span class="t2">2</span> + b * z + c) ^ n) x / n ! * t ^ n)
+        (((<span class="t2">1</span> - b * t) ^ <span class="t2">2</span> - <span class="t2">4</span> * a * t * (x + c * t)) ^ (-<span class="t2">1</span> / <span class="t2">2</span> : ℂ)) := <span class="t0">by</span>
+  filter_upwards [contour_exists a b c x one_pos] <span class="t0">with</span> t ⟨w, hw, hroot, hout, hsmall, hs⟩
+  <span class="t0">have</span> h := (sum_under_contour a b c x t one_pos hsmall).mul_left (<span class="t2">2</span> * π * I)⁻¹
+  rw [residue a b c x t w hw hroot hout, inv_mul_cancel_left₀ two_pi_I_ne_zero, hs, ← cpow_neg,
+    ← neg_div] at h
+  refine h.congr_fun <span class="t0">fun</span> n =&gt; ?_
+  rw [coeff_eq_contour a b c x one_pos]
+  ring
+
+<span class="t3">/-- **Hypergeometric generating function**:</span>
+<span class="t3">`∑ₙ ₂F₁(-n, n+1; 1; (1-x)/2) tⁿ = 1 / √(1 - 2xt + t²)`. -/</span>
+<span class="t0">theorem</span> <span class="t1">legendre_generating_function</span> (x : ℂ) :
+    ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ),
+      HasSum (<span class="t0">fun</span> n : ℕ =&gt; ₂F₁ (-n : ℂ) (n + <span class="t2">1</span> : ℂ) (<span class="t2">1</span> : ℂ) ((<span class="t2">1</span> - x) / <span class="t2">2</span>) * t ^ n)
+        ((<span class="t2">1</span> - <span class="t2">2</span> * x * t + t ^ <span class="t2">2</span>) ^ (-<span class="t2">1</span> / <span class="t2">2</span> : ℂ)) := <span class="t0">by</span>
+  filter_upwards [generating_function (<span class="t2">1</span> / <span class="t2">2</span>) <span class="t2">0</span> (-<span class="t2">1</span> / <span class="t2">2</span>) x] <span class="t0">with</span> t h
+  simp only [legendre_eq_hypergeometric] at h
+  convert! h <span class="t0">using</span> <span class="t2">2</span>
+  ring
+
+<span class="t3">/-- Arbitrary numbers work too: `φ(z) = 7z² - 3z + 11` at `x = 5`. Swap in your own. -/</span>
+<span class="t0">theorem</span> <span class="t1">pick_your_own</span> :
+    ∀ᶠ t <span class="t0">in</span> 𝓝 (<span class="t2">0</span> : ℂ),
+      HasSum (<span class="t0">fun</span> n : ℕ =&gt; iteratedDeriv n (<span class="t0">fun</span> z : ℂ =&gt; ((<span class="t2">7</span> * z ^ <span class="t2">2</span> + -<span class="t2">3</span> * z + <span class="t2">11</span>) ^ n : ℂ)) <span class="t2">5</span> / n ! * t ^ n)
+        ((<span class="t2">1</span> - <span class="t2">134</span> * t - <span class="t2">299</span> * t ^ <span class="t2">2</span>) ^ (-<span class="t2">1</span> / <span class="t2">2</span> : ℂ)) := <span class="t0">by</span>
+  filter_upwards [generating_function <span class="t2">7</span> (-<span class="t2">3</span>) <span class="t2">11</span> <span class="t2">5</span>] <span class="t0">with</span> t h
+  convert! h <span class="t0">using</span> <span class="t2">2</span>
+  ring
+
+<span class="t3">-- No `sorry`: these should list only Lean's three standard axioms.</span>
+<span class="t0">#print</span> axioms generating_function
+<span class="t0">#print</span> axioms legendre_generating_function
+<span class="t0">#print</span> axioms pick_your_own</code></pre>
+</article>
+
+<footer>
+  <span>Greg Meyer</span>
+  <span class="social">
+    <a href="https://github.com/gmmeyer" target="_blank" rel="noopener" aria-label="GitHub"><svg width="20" height="20" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
+    <a href="https://twitter.com/GMMeyer" target="_blank" rel="noopener" aria-label="Twitter"><svg width="20" height="20" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M23.953 4.57a10 10 0 01-2.825.775 4.958 4.958 0 002.163-2.723c-.951.555-2.005.959-3.127 1.184a4.92 4.92 0 00-8.384 4.482C7.69 8.095 4.067 6.13 1.64 3.162a4.822 4.822 0 00-.666 2.475c0 1.71.87 3.213 2.188 4.096a4.904 4.904 0 01-2.228-.616v.06a4.923 4.923 0 003.946 4.827 4.996 4.996 0 01-2.212.085 4.936 4.936 0 004.604 3.417 9.867 9.867 0 01-6.102 2.105c-.39 0-.779-.023-1.17-.067a13.995 13.995 0 007.557 2.209c9.053 0 13.998-7.496 13.998-13.985 0-.21 0-.42-.015-.63A9.935 9.935 0 0024 4.59z"/></svg></a>
+    <a href="https://www.linkedin.com/in/gregmmeyer/" target="_blank" rel="noopener" aria-label="LinkedIn"><svg width="20" height="20" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.225 0z"/></svg></a>
+  </span>
+</footer>
+
+</body>
+</html>
